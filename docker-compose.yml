@@ -1,0 +1,16 @@
+services:
+  db:
+    build: ./db
+    container_name: aerowise-db
+    environment:
+      POSTGRES_USER: aerowise
+      POSTGRES_PASSWORD: aerowise
+      POSTGRES_DB: aerowise
+    ports:
+      - "5432:5432"
+    volumes:
+      - db_data:/var/lib/postgresql/data
+      - ./db/init:/docker-entrypoint-initdb.d
+
+volumes:
+  db_data:

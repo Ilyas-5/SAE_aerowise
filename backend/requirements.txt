@@ -1,0 +1,8 @@
+fastapi>=0.111
+uvicorn[standard]>=0.30
+psycopg[binary]>=3.1
+python-dotenv>=1.0
+openai>=1.40
+# optionnel : nécessaire uniquement pour l'outil recherche_semantique de l'agent
+# sentence-transformers>=3.0
+openpyxl>=3.1
