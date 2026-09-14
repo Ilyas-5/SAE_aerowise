@@ -3,7 +3,7 @@
 Analyse du risque animalier autour des aéroports — application web croisant des observations naturalistes réelles (GBIF) avec un score de dangerosité par espèce.
 
 > Projet SAE — BUT Informatique, parcours Administration, Gestion et Exploitation des Données.
-> Repris et poursuivi par : *[Ton nom]*, *[Coéquipier 1]*, *[Coéquipier 2]*.
+> Repris et poursuivi par : *LAHLOU Ilyas*, *KAMARA Siriane*, *MOUSSA Toimaya*.
 > Version initiale : Ridwan MOHAMED, Loïc BOUVIL, Ilyes DAABAK (Août 2026).
 
 ## Le projet
