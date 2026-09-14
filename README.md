@@ -47,7 +47,7 @@ Une seule base PostgreSQL pour le relationnel, le spatial (PostGIS) et le vector
 
 ## Installation rapide
 
-Deux modes possibles — voir [`docs/guide-installation.pdf`](docs/guide-installation.pdf) pour le détail complet.
+Deux modes possibles — voir [`docs/guide-installation.pdf`](docs/aerowise-guide-installation.pdf) pour le détail complet.
 
 **Mode A — développement** (base en Docker, API et client en local avec rechargement à chaud) :
 ```bash
@@ -90,18 +90,14 @@ aerowise/
 
 ## Équipe
 
-| Rôle | Personne |
-|---|---|
-| — | *[Ton nom]* |
-| — | *[Coéquipier 1]* |
-| — | *[Coéquipier 2]* |
+| Personne |
+|---|
+| *LAHLOU Ilyas* |
+| *KAMARA Siriane* |
+| *MOUSSA Toimaya* |
 
 ## Limites connues (assumées par le projet)
 
 - Biais d'échantillonnage des données naturalistes (on observe là où vont les observateurs).
 - Score de risque v1 non calibré (validation prévue via la FAA Wildlife Strike Database).
 - Pas de dimension verticale (altitude de vol) ni de contexte d'occupation du sol.
-
-## Licence
-
-*À définir par l'équipe.*
