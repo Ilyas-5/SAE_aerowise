@@ -181,22 +181,136 @@ class ChatRequest(BaseModel):
 def _serialize(obj):
     return json.loads(json.dumps(obj, default=str, ensure_ascii=False))
 
+def _extra_content_tool_call(tool_call):
+    """Récupère les champs fournisseur ajoutés par l'endpoint OpenAI-compatible.
+
+    Gemini place notamment sa thought_signature dans :
+    extra_content.google.thought_signature
+    """
+    extra = getattr(tool_call, "extra_content", None)
+
+    # Les champs non standard peuvent aussi être rangés dans model_extra
+    # par les modèles Pydantic utilisés par le SDK OpenAI.
+    if extra is None:
+        model_extra = getattr(tool_call, "model_extra", None)
+        if isinstance(model_extra, dict):
+            extra = model_extra.get("extra_content")
+
+    # Dernier filet de sécurité : sérialiser l'objet du SDK.
+    if extra is None and hasattr(tool_call, "model_dump"):
+        try:
+            dumped = tool_call.model_dump()
+            if isinstance(dumped, dict):
+                extra = dumped.get("extra_content")
+        except Exception:
+            pass
+
+    return extra if isinstance(extra, dict) else {}
+
+
+def _thought_signature(tool_call):
+    """Extrait la thought_signature Gemini d'un fragment de tool call."""
+    extra = _extra_content_tool_call(tool_call)
+    google = extra.get("google")
+    if isinstance(google, dict):
+        sig = google.get("thought_signature")
+        if sig:
+            return sig
+    return None
+
+
 def _accumuler_tool_calls(deltas, acc):
-    """Reconstitue les tool_calls à partir des fragments du flux."""
-    for d in deltas:
-        i = d.index
+    """Reconstitue les tool_calls à partir des fragments du flux.
+
+    Gemini peut omettre ``index`` dans les chunks streamés et ajoute une
+    ``thought_signature`` qu'il faut impérativement renvoyer au tour suivant.
+    """
+    for position, d in enumerate(deltas):
+        i = getattr(d, "index", None)
+        call_id = getattr(d, "id", None)
+
+        # Gemini peut ne pas renseigner index.
+        if i is None:
+            # Un ID existant est le meilleur moyen de retrouver le bon appel.
+            if call_id:
+                i = next(
+                    (j for j, t in enumerate(acc) if t["id"] == call_id),
+                    None,
+                )
+
+            # Pour plusieurs appels complets reçus dans le même chunk,
+            # la position dans la liste permet de les distinguer.
+            if i is None:
+                if len(deltas) > 1:
+                    i = position
+                elif acc:
+                    i = len(acc) - 1
+                else:
+                    i = 0
+
         while len(acc) <= i:
-            acc.append({"id": "", "name": "", "arguments": ""})
-        if d.id:
-            acc[i]["id"] = d.id
-        if d.function and d.function.name:
-            acc[i]["name"] = d.function.name
-        if d.function and d.function.arguments:
-            acc[i]["arguments"] += d.function.arguments
+            acc.append({
+                "id": "",
+                "name": "",
+                "arguments": "",
+                "thought_signature": None,
+            })
+
+        if call_id:
+            acc[i]["id"] = call_id
+
+        function = getattr(d, "function", None)
+        if function and getattr(function, "name", None):
+            acc[i]["name"] = function.name
+
+        if function and getattr(function, "arguments", None):
+            acc[i]["arguments"] += function.arguments
+
+        sig = _thought_signature(d)
+        if sig:
+            acc[i]["thought_signature"] = sig
+
+
+def _tool_call_message(t):
+    """Construit un tool_call à renvoyer au modèle.
+
+    Pour Gemini 3.x, la thought_signature doit être rejouée exactement
+    dans extra_content.google.thought_signature.
+    """
+    tc = {
+        "id": t["id"],
+        "type": "function",
+        "function": {
+            "name": t["name"],
+            "arguments": t["arguments"],
+        },
+    }
+
+    sig = t.get("thought_signature")
+
+    # Normalement Gemini renvoie toujours une signature avec un function call.
+    # Si un intermédiaire/SDK l'a perdue, Google autorise ce marqueur de
+    # compatibilité pour un bloc de function call reconstruit manuellement.
+    is_gemini = (
+        "gemini" in str(LLM_MODEL).lower()
+        or "generativelanguage.googleapis.com" in str(LLM_BASE_URL).lower()
+    )
+    if is_gemini:
+        tc["extra_content"] = {
+            "google": {
+                "thought_signature": sig or "skip_thought_signature_validator"
+            }
+        }
+
+    return tc
+
 
 def executer_conversation(messages):
-    """Générateur d'événements : {'type':'delta','text'} (texte au fil de l'eau),
-    {'type':'etape','tool','input'} (appel d'outil), {'type':'fin'}."""
+    """Générateur d'événements :
+    {'type':'delta','text'} (texte au fil de l'eau),
+    {'type':'etape','tool','input'} (appel d'outil),
+    {'type':'fin'}.
+    """
     client = OpenAI(api_key=LLM_API_KEY or None, base_url=LLM_BASE_URL)
 
     for _ in range(6):  # garde-fou : 6 tours d'outils max
@@ -210,60 +324,108 @@ def executer_conversation(messages):
                 stream=True,
             )
         except Exception as exc:
-            yield {"type": "delta",
-                   "text": f"⚠️ L'agent n'a pas pu appeler le modèle ({type(exc).__name__}) : {exc}\n"
-                           f"Vérifie OPENAI_API_KEY et LLM_MODEL dans le fichier .env "
-                           f"(modèle actuel : {LLM_MODEL}), puis redémarre le backend."}
+            yield {
+                "type": "delta",
+                "text": (
+                    f"⚠️ L'agent n'a pas pu appeler le modèle "
+                    f"({type(exc).__name__}) : {exc}\n"
+                    f"Vérifie OPENAI_API_KEY et LLM_MODEL dans le fichier .env "
+                    f"(modèle actuel : {LLM_MODEL}), puis redémarre le backend."
+                ),
+            }
             yield {"type": "fin"}
             return
 
         contenu, acc_tc, fin = "", [], None
+
         try:
             for chunk in stream:
                 if not chunk.choices:
                     continue
+
                 choix = chunk.choices[0]
                 delta = choix.delta
+
                 if delta and delta.content:
                     contenu += delta.content
                     yield {"type": "delta", "text": delta.content}
+
                 if delta and delta.tool_calls:
                     _accumuler_tool_calls(delta.tool_calls, acc_tc)
+
                 if choix.finish_reason:
                     fin = choix.finish_reason
+
         except Exception as exc:
-            yield {"type": "delta", "text": f"\n⚠️ Flux interrompu ({type(exc).__name__}) : {exc}"}
+            yield {
+                "type": "delta",
+                "text": f"\n⚠️ Flux interrompu ({type(exc).__name__}) : {exc}",
+            }
             yield {"type": "fin"}
             return
 
-        if fin != "tool_calls" or not acc_tc:
+        # Aucun appel d'outil : la réponse texte est terminée.
+        if not acc_tc:
+            if not contenu:
+                yield {
+                    "type": "delta",
+                    "text": (
+                        "⚠️ Le modèle n'a renvoyé ni texte ni appel d'outil "
+                        f"(finish_reason={fin!r})."
+                    ),
+                }
+
             yield {"type": "fin"}
             return
+
+        # Gemini / certains endpoints OpenAI-compatibles peuvent omettre
+        # finish_reason='tool_calls'. La présence réelle de tool_calls suffit.
+        for i, t in enumerate(acc_tc):
+            if not t["id"]:
+                t["id"] = f"call_{i}"
 
         messages.append({
             "role": "assistant",
             "content": contenu or None,
             "tool_calls": [
-                {"id": t["id"], "type": "function",
-                 "function": {"name": t["name"], "arguments": t["arguments"]}}
+                _tool_call_message(t)
                 for t in acc_tc
             ],
         })
+
+        # Exécute chaque outil puis ajoute son résultat à l'historique.
         for t in acc_tc:
             try:
                 args = json.loads(t["arguments"] or "{}")
             except json.JSONDecodeError:
                 args = {}
-            yield {"type": "etape", "tool": t["name"], "input": args}
+
+            yield {
+                "type": "etape",
+                "tool": t["name"],
+                "input": args,
+            }
+
             out = run_tool(t["name"], args)
+
             messages.append({
                 "role": "tool",
                 "tool_call_id": t["id"],
-                "content": json.dumps(_serialize(out), ensure_ascii=False)[:12000],
+                "content": json.dumps(
+                    _serialize(out),
+                    ensure_ascii=False,
+                )[:12000],
             })
 
-    yield {"type": "delta", "text": "Je n'ai pas réussi à conclure en un nombre raisonnable d'étapes."}
+        # La boucle recommence : le modèle reçoit maintenant
+        # les résultats des outils et peut produire sa réponse finale.
+
+    yield {
+        "type": "delta",
+        "text": "Je n'ai pas réussi à conclure en un nombre raisonnable d'étapes.",
+    }
     yield {"type": "fin"}
+
 
 def _historique(req: ChatRequest):
     if not req.messages:
