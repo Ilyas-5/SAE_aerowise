@@ -4,12 +4,14 @@ import FicheEspece from './pages/FicheEspece.jsx'
 import Dashboard from './pages/Dashboard.jsx'
 import Chat from './pages/Chat.jsx'
 import Statistiques from './pages/Statistiques.jsx'
+import ExperimentationQGIS from './pages/ExperimentationQGIS.jsx'
 
 const VUES = [
   { id: 'recherche', label: 'Recherche' },
   { id: 'carte', label: 'Carte du risque' },
   { id: 'stats', label: 'Statistiques' },
   { id: 'assistant', label: 'Assistant' },
+  { id: 'qgis', label: 'Expérimentation QGIS' },
 ]
 
 export default function App() {
@@ -44,6 +46,7 @@ export default function App() {
         {vue === 'carte' && <Dashboard onOuvrirFiche={ouvrirFiche} />}
         {vue === 'stats' && <Statistiques onOuvrirFiche={ouvrirFiche} />}
         {vue === 'assistant' && <Chat />}
+        {vue === 'qgis' && <ExperimentationQGIS />}
       </main>
     </div>
   )

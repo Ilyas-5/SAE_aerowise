@@ -10,6 +10,8 @@ async function get(path, params = {}) {
 }
 
 export const api = {
+  health: () => get('/api/health'),
+  qgisFeatures: () => get('/api/qgis/features'),
   aeroports: () => get('/api/aeroports'),
   donnees: (oaci) => get(`/api/aeroports/${oaci}/donnees`),
   rechercher: (params) => get('/api/especes', params),

@@ -1,7 +1,7 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
-from .routers import especes, spatial, agent, stats
+from .routers import especes, spatial, agent, stats, qgis
 
 app = FastAPI(title="AeroWise API", version="2.0")
 
@@ -18,6 +18,7 @@ app.include_router(especes.router)
 app.include_router(spatial.router)
 app.include_router(agent.router)
 app.include_router(stats.router)
+app.include_router(qgis.router)
 
 @app.get("/api/health")
 def health():
